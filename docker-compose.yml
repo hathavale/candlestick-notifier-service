@@ -1,0 +1,20 @@
+version: '3.8'
+
+services:
+  candlestick-notifier:
+    build: .
+    container_name: candlestick-notifier-service
+    ports:
+      - "8000:8000"
+    environment:
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID}
+      - ALPHA_VANTAGE_API_KEY=${ALPHA_VANTAGE_API_KEY}
+      - DATABASE_URL=sqlite:///./notifications.db
+      - HOST=0.0.0.0
+      - PORT=8000
+      - DEBUG=True
+    volumes:
+      - ./notifications.db:/app/notifications.db
+      - ./logs:/app/logs
+    restart: unless-stopped
