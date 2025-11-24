@@ -1,0 +1,184 @@
+@startuml Candlestick Notifier Service - Application Flow
+
+!define RECTANGLE class
+
+skinparam backgroundColor #FEFEFE
+skinparam componentStyle rectangle
+
+' Define colors
+!define PRIMARY #4A90E2
+!define SUCCESS #27AE60
+!define WARNING #F39C12
+!define DANGER #E74C3C
+!define SECONDARY #95A5A6
+
+' Main components
+rectangle "User Interface" as UI #LightBlue {
+  component [Web Browser] as Browser
+  component [Static HTML/CSS/JS] as Static
+}
+
+rectangle "FastAPI Application" as FastAPI #LightGreen {
+  component [Main App\n(main.py)] as Main
+  component [API Routes\n(routes.py)] as Routes
+  component [Lifespan Manager] as Lifespan
+}
+
+rectangle "Core Services" as Services #LightYellow {
+  component [Notification Scheduler\n(APScheduler)] as Scheduler
+  component [Candlestick Analyzer\n(Technical Analysis)] as Analyzer
+  component [Telegram Service\n(Bot Integration)] as Telegram
+}
+
+rectangle "Data Layer" as Data #LightCoral {
+  database "PostgreSQL\n(Neon Cloud)" as DB
+  component [SQLAlchemy ORM] as ORM
+  component [Notification Model] as Model
+}
+
+rectangle "External Services" as External #LightGray {
+  cloud "Alpha Vantage\n(Market Data API)" as AlphaVantage
+  cloud "Telegram API" as TelegramAPI
+}
+
+' ==================== STARTUP FLOW ====================
+note right of Main
+  <b>1. Application Startup</b>
+  • Initialize FastAPI app
+  • Mount static files
+  • Include API routes
+  • Start lifespan context
+end note
+
+Main --> Lifespan : startup event
+Lifespan --> DB : init_db()
+Lifespan --> Scheduler : start()
+Lifespan --> Scheduler : reload_all_notifications()
+Scheduler --> DB : load active\nnotifications
+
+' ==================== WEB UI INTERACTION ====================
+note top of Browser
+  <b>2. User Creates Notification</b>
+  • User opens web interface
+  • Fills notification form
+  • Sets symbol, interval, schedule
+  • Configures indicators & filters
+end note
+
+Browser --> Static : GET /
+Static --> Browser : index.html
+Browser --> Routes : POST /api/notifications
+Routes --> DB : create notification
+DB --> Routes : notification created
+Routes --> Scheduler : schedule_notification()
+Scheduler --> Scheduler : add_job() with\nIntervalTrigger or CronTrigger
+
+' ==================== SCHEDULED EXECUTION ====================
+note left of Scheduler
+  <b>3. Scheduled Execution</b>
+  • APScheduler triggers job
+  • Based on interval or cron
+  • Executes notification task
+end note
+
+Scheduler --> Scheduler : execute_notification()
+Scheduler --> DB : fetch notification config
+Scheduler --> Analyzer : analyze(symbol, interval)
+
+' ==================== MARKET ANALYSIS ====================
+note right of Analyzer
+  <b>4. Market Data Analysis</b>
+  <b>Steps:</b>
+  1. Fetch OHLCV data
+  2. Detect candlestick patterns
+  3. Calculate indicators (RSI, MACD, SMA, BB, ATR)
+  4. Calculate signal score
+  5. Determine direction (BULLISH/BEARISH/NEUTRAL)
+end note
+
+Analyzer --> AlphaVantage : fetch market data\n(OHLCV)
+AlphaVantage --> Analyzer : price & volume data
+Analyzer --> Analyzer : detect_patterns()\nEngulfing, Hammer, Doji
+Analyzer --> Analyzer : calculate_indicators()\nRSI, MACD, SMA, BB, ATR
+Analyzer --> Analyzer : calculate_signal_score()
+Analyzer --> Scheduler : return analysis result
+
+' ==================== FILTERING & NOTIFICATION ====================
+note right of Scheduler
+  <b>5. Filter & Send Notification</b>
+  <b>Filters:</b>
+  • Check direction matches filter
+  • Check score >= minimum score
+  • Skip if filters not met
+end note
+
+Scheduler --> Scheduler : check filters\n(direction, min_score)
+Scheduler --> Telegram : send_analysis() if filters pass
+Telegram --> Telegram : format_analysis_message()
+Telegram --> TelegramAPI : send_message()
+TelegramAPI --> Telegram : delivery status
+Telegram --> Scheduler : return success/failure
+
+Scheduler --> DB : update notification\n(last_run, last_status)
+
+' ==================== MANUAL OPERATIONS ====================
+note bottom of Routes
+  <b>6. Manual Operations</b>
+  • Test notification immediately
+  • Toggle active/inactive
+  • Update notification settings
+  • Delete notification
+  • Manual symbol analysis
+end note
+
+Browser --> Routes : POST /api/notifications/{id}/test
+Routes --> Scheduler : execute_notification()
+
+Browser --> Routes : POST /api/notifications/{id}/toggle
+Routes --> DB : update active status
+Routes --> Scheduler : schedule/remove job
+
+Browser --> Routes : GET /api/analyze/{symbol}
+Routes --> Analyzer : analyze()
+Analyzer --> Routes : return live signal
+Routes --> Browser : display results
+
+' ==================== DATA FLOW ====================
+note as N1
+  <b>Data Structures:</b>
+  
+  <b>Notification:</b>
+  • name, symbol, interval
+  • schedule_type, schedule_value
+  • indicator flags (RSI, MACD, etc.)
+  • filters (min_score, directions)
+  • status tracking
+  
+  <b>Analysis Result:</b>
+  • success, symbol, timestamp
+  • direction (BULLISH/BEARISH/NEUTRAL)
+  • score
+  • patterns detected
+  • indicator values
+  • current price
+end note
+
+' ==================== TECHNICAL INDICATORS ====================
+note as N2
+  <b>Technical Analysis</b>
+  
+  <b>Patterns:</b>
+  • Bullish/Bearish Engulfing
+  • Hammer
+  • Doji
+  
+  <b>Indicators (using 'ta' library):</b>
+  • RSI (14 period)
+  • MACD (12, 26, 9)
+  • SMA (20, 50 period)
+  • Bollinger Bands (20, 2σ)
+  • ATR (14 period)
+  • Volume analysis
+end note
+
+@enduml

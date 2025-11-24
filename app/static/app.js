@@ -237,6 +237,11 @@ function createNotificationCard(notification) {
     if (notification.use_volume) indicators.push('VOL');
     if (notification.use_atr) indicators.push('ATR');
 
+    const patternTypes = [];
+    if (notification.directions.includes('BULLISH')) patternTypes.push('🟢 Bullish');
+    if (notification.directions.includes('BEARISH')) patternTypes.push('🔴 Bearish');
+    if (notification.directions.includes('NEUTRAL')) patternTypes.push('⚪ Neutral');
+
     return `
         <div class="notification-card">
             <div class="notification-header">
@@ -267,6 +272,10 @@ function createNotificationCard(notification) {
                 <div class="notification-info">
                     <strong>Schedule</strong>
                     ${notification.schedule_type === 'interval' ? `Every ${notification.schedule_value} min` : notification.schedule_value}
+                </div>
+                <div class="notification-info">
+                    <strong>Pattern Types</strong>
+                    ${patternTypes.join(', ')}
                 </div>
                 <div class="notification-info">
                     <strong>Indicators</strong>

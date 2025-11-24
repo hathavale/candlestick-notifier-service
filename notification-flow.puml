@@ -1,0 +1,106 @@
+@startuml Notification Flow - Sequence Diagram
+
+actor User
+participant "Web UI" as UI
+participant "FastAPI\nRoutes" as API
+participant "PostgreSQL" as DB
+participant "Scheduler\n(APScheduler)" as Scheduler
+participant "Candlestick\nAnalyzer" as Analyzer
+participant "Alpha Vantage\nAPI" as AV
+participant "Telegram\nService" as Telegram
+participant "Telegram\nAPI" as TG_API
+
+== Notification Creation ==
+User -> UI: Create notification\n(Symbol: AAPL, Interval: 5m)
+UI -> API: POST /api/notifications
+API -> DB: INSERT notification
+DB --> API: notification_id
+API -> Scheduler: schedule_notification()
+Scheduler -> Scheduler: add_job(interval=5m)
+API --> UI: 201 Created
+UI --> User: Success message
+
+== Scheduled Execution (Every 5 minutes) ==
+group Automatic Trigger
+    Scheduler -> Scheduler: Time trigger fires
+    Scheduler -> DB: Fetch notification config
+    DB --> Scheduler: notification details
+    
+    Scheduler -> Analyzer: analyze(AAPL, 5m)
+    
+    group Market Data Fetching
+        Analyzer -> AV: Get OHLCV data
+        AV --> Analyzer: Price & Volume data
+    end
+    
+    group Technical Analysis
+        Analyzer -> Analyzer: detect_patterns()
+        note right: Engulfing, Hammer, Doji
+        
+        Analyzer -> Analyzer: calculate_indicators()
+        note right
+            RSI (14)
+            MACD (12, 26, 9)
+            SMA (20, 50)
+            Bollinger Bands
+            ATR (14)
+        end note
+        
+        Analyzer -> Analyzer: calculate_signal_score()
+        note right: Score & Direction
+    end
+    
+    Analyzer --> Scheduler: analysis result
+    
+    group Filter Check
+        Scheduler -> Scheduler: Check direction filter
+        Scheduler -> Scheduler: Check min_score filter
+        
+        alt Filters Pass
+            Scheduler -> Telegram: send_analysis()
+            Telegram -> Telegram: format_message()
+            Telegram -> TG_API: send_message()
+            TG_API --> Telegram: delivery status
+            Telegram --> Scheduler: success
+            note right: ✅ Notification Sent
+        else Filters Fail
+            Scheduler -> Scheduler: Skip notification
+            note right: ⏭️ Filters not met
+        end
+    end
+    
+    Scheduler -> DB: Update last_run,\nlast_status
+    DB --> Scheduler: confirmed
+end
+
+== Manual Test ==
+User -> UI: Click "Test Now"
+UI -> API: POST /api/notifications/123/test
+API -> Scheduler: execute_notification(123)
+note right: Same flow as scheduled execution
+Scheduler --> API: execution result
+API --> UI: result
+UI --> User: Show result
+
+== Update Notification ==
+User -> UI: Update settings
+UI -> API: PUT /api/notifications/123
+API -> DB: UPDATE notification
+DB --> API: updated
+API -> Scheduler: reschedule_notification()
+Scheduler -> Scheduler: remove_job(old)
+Scheduler -> Scheduler: add_job(new)
+API --> UI: 200 OK
+UI --> User: Settings updated
+
+== Toggle Active Status ==
+User -> UI: Toggle active OFF
+UI -> API: POST /api/notifications/123/toggle
+API -> DB: UPDATE active=false
+DB --> API: updated
+API -> Scheduler: remove_notification(123)
+Scheduler -> Scheduler: remove_job()
+API --> UI: active: false
+UI --> User: Notification paused
+
+@enduml

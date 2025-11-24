@@ -1,9 +1,12 @@
 """Candlestick pattern analysis service."""
 import pandas as pd
-import yfinance as yf
-import talib
+from alpha_vantage.timeseries import TimeSeries
+from ta.trend import MACD, SMAIndicator
+from ta.momentum import RSIIndicator
+from ta.volatility import BollingerBands, AverageTrueRange
 from typing import Dict, List, Tuple, Optional
 from datetime import datetime, timedelta
+from app.core.config import settings
 
 
 class CandlestickAnalyzer:
@@ -26,36 +29,90 @@ class CandlestickAnalyzer:
     ]
 
     def __init__(self):
-        """Initialize the analyzer."""
-        pass
+        """Initialize the analyzer with Alpha Vantage API."""
+        self.api_key = settings.alpha_vantage_api_key
+        if not self.api_key:
+            print("Warning: Alpha Vantage API key not configured")
+        self.ts = TimeSeries(key=self.api_key, output_format='pandas') if self.api_key else None
+        
+        # Mapping of interval formats
+        self.interval_map = {
+            '1m': '1min',
+            '5m': '5min',
+            '15m': '15min',
+            '30m': '30min',
+            '60m': '60min',
+            '1h': '60min',
+            '1d': 'daily'
+        }
 
     def fetch_market_data(
         self,
         symbol: str,
-        interval: str = "1m",
+        interval: str = "5m",
         period: str = "1d"
     ) -> Optional[pd.DataFrame]:
         """
-        Fetch market data using yfinance.
+        Fetch market data using Alpha Vantage API.
 
         Args:
             symbol: Stock ticker symbol
-            interval: Data interval (1m, 5m, 15m, 60m, 1d)
-            period: Period to fetch (1d, 5d, 1mo)
+            interval: Data interval (1m, 5m, 15m, 30m, 60m, 1d)
+            period: Period to fetch (not used with Alpha Vantage - returns latest data)
 
         Returns:
             DataFrame with OHLCV data
         """
+        if not self.ts:
+            print("Alpha Vantage API not initialized")
+            return None
+            
         try:
-            ticker = yf.Ticker(symbol)
-            df = ticker.history(period=period, interval=interval)
+            # Map interval to Alpha Vantage format
+            av_interval = self.interval_map.get(interval, '5min')
+            
+            # Fetch data based on interval
+            if av_interval == 'daily':
+                data, meta_data = self.ts.get_daily(symbol=symbol, outputsize='compact')
+            else:
+                data, meta_data = self.ts.get_intraday(
+                    symbol=symbol, 
+                    interval=av_interval, 
+                    outputsize='compact'  # Returns last 100 data points
+                )
 
-            if df.empty:
+            if data is None or data.empty:
+                print(f"No data returned for {symbol}")
                 return None
 
+            # Alpha Vantage returns columns: '1. open', '2. high', '3. low', '4. close', '5. volume'
+            # Rename to standard OHLCV format
+            df = data.rename(columns={
+                '1. open': 'Open',
+                '2. high': 'High',
+                '3. low': 'Low',
+                '4. close': 'Close',
+                '5. volume': 'Volume'
+            })
+            
+            # Convert to numeric types
+            for col in ['Open', 'High', 'Low', 'Close', 'Volume']:
+                df[col] = pd.to_numeric(df[col], errors='coerce')
+            
+            # Sort by index (datetime) in ascending order
+            df = df.sort_index()
+            
             # Ensure we have the required columns
             required_cols = ['Open', 'High', 'Low', 'Close', 'Volume']
             if not all(col in df.columns for col in required_cols):
+                print(f"Missing required columns for {symbol}")
+                return None
+
+            # Remove any NaN values
+            df = df.dropna()
+
+            if df.empty:
+                print(f"No valid data after processing for {symbol}")
                 return None
 
             return df
@@ -66,7 +123,7 @@ class CandlestickAnalyzer:
 
     def detect_patterns(self, df: pd.DataFrame) -> Dict[str, int]:
         """
-        Detect candlestick patterns using TA-Lib.
+        Detect candlestick patterns using simple pattern recognition.
 
         Args:
             df: DataFrame with OHLC data
@@ -76,29 +133,71 @@ class CandlestickAnalyzer:
         """
         patterns_found = {}
 
-        open_prices = df['Open'].values
-        high_prices = df['High'].values
-        low_prices = df['Low'].values
-        close_prices = df['Close'].values
-
-        for pattern in self.PATTERNS:
-            try:
-                pattern_func = getattr(talib, pattern)
-                result = pattern_func(open_prices, high_prices, low_prices, close_prices)
-
-                # Get the latest signal (last value in the array)
-                latest_signal = result[-1]
-
-                if latest_signal != 0:
-                    patterns_found[pattern] = int(latest_signal)
-            except Exception as e:
-                print(f"Error detecting pattern {pattern}: {e}")
+        try:
+            # Get the last few candles for pattern detection
+            if len(df) < 3:
+                return patterns_found
+            
+            last_candles = df.tail(3)
+            
+            # Simple pattern detection (bullish = 100, bearish = -100)
+            # Engulfing pattern
+            if self._is_bullish_engulfing(last_candles):
+                patterns_found['CDLENGULFING'] = 100
+            elif self._is_bearish_engulfing(last_candles):
+                patterns_found['CDLENGULFING'] = -100
+            
+            # Hammer
+            if self._is_hammer(last_candles.iloc[-1]):
+                patterns_found['CDLHAMMER'] = 100
+            
+            # Doji
+            if self._is_doji(last_candles.iloc[-1]):
+                patterns_found['CDLDOJI'] = 0  # Neutral
+                
+        except Exception as e:
+            print(f"Error detecting patterns: {e}")
 
         return patterns_found
+    
+    def _is_bullish_engulfing(self, candles: pd.DataFrame) -> bool:
+        """Check for bullish engulfing pattern."""
+        if len(candles) < 2:
+            return False
+        prev = candles.iloc[-2]
+        curr = candles.iloc[-1]
+        return (prev['Close'] < prev['Open'] and  # Previous red
+                curr['Close'] > curr['Open'] and  # Current green
+                curr['Open'] < prev['Close'] and  # Engulfs previous
+                curr['Close'] > prev['Open'])
+    
+    def _is_bearish_engulfing(self, candles: pd.DataFrame) -> bool:
+        """Check for bearish engulfing pattern."""
+        if len(candles) < 2:
+            return False
+        prev = candles.iloc[-2]
+        curr = candles.iloc[-1]
+        return (prev['Close'] > prev['Open'] and  # Previous green
+                curr['Close'] < curr['Open'] and  # Current red
+                curr['Open'] > prev['Close'] and  # Engulfs previous
+                curr['Close'] < prev['Open'])
+    
+    def _is_hammer(self, candle: pd.Series) -> bool:
+        """Check for hammer pattern."""
+        body = abs(candle['Close'] - candle['Open'])
+        lower_shadow = min(candle['Open'], candle['Close']) - candle['Low']
+        upper_shadow = candle['High'] - max(candle['Open'], candle['Close'])
+        return (lower_shadow > body * 2 and upper_shadow < body * 0.3)
+    
+    def _is_doji(self, candle: pd.Series) -> bool:
+        """Check for doji pattern."""
+        body = abs(candle['Close'] - candle['Open'])
+        total_range = candle['High'] - candle['Low']
+        return body < total_range * 0.1 if total_range > 0 else False
 
     def calculate_indicators(self, df: pd.DataFrame) -> Dict[str, float]:
         """
-        Calculate technical indicators.
+        Calculate technical indicators using ta library.
 
         Args:
             df: DataFrame with OHLC data
@@ -109,44 +208,52 @@ class CandlestickAnalyzer:
         indicators = {}
 
         try:
-            close = df['Close'].values
-            high = df['High'].values
-            low = df['Low'].values
-            volume = df['Volume'].values
-
             # RSI (14 period)
-            rsi = talib.RSI(close, timeperiod=14)
-            indicators['RSI'] = float(rsi[-1]) if len(rsi) > 0 and not pd.isna(rsi[-1]) else 0.0
+            rsi_indicator = RSIIndicator(close=df['Close'], window=14)
+            rsi_values = rsi_indicator.rsi()
+            indicators['RSI'] = float(rsi_values.iloc[-1]) if len(rsi_values) > 0 and not pd.isna(rsi_values.iloc[-1]) else 0.0
 
             # MACD
-            macd, signal, hist = talib.MACD(close, fastperiod=12, slowperiod=26, signalperiod=9)
-            indicators['MACD'] = float(macd[-1]) if len(macd) > 0 and not pd.isna(macd[-1]) else 0.0
-            indicators['MACD_Signal'] = float(signal[-1]) if len(signal) > 0 and not pd.isna(signal[-1]) else 0.0
-            indicators['MACD_Hist'] = float(hist[-1]) if len(hist) > 0 and not pd.isna(hist[-1]) else 0.0
+            macd_indicator = MACD(close=df['Close'], window_slow=26, window_fast=12, window_sign=9)
+            macd_values = macd_indicator.macd()
+            signal_values = macd_indicator.macd_signal()
+            hist_values = macd_indicator.macd_diff()
+            
+            indicators['MACD'] = float(macd_values.iloc[-1]) if len(macd_values) > 0 and not pd.isna(macd_values.iloc[-1]) else 0.0
+            indicators['MACD_Signal'] = float(signal_values.iloc[-1]) if len(signal_values) > 0 and not pd.isna(signal_values.iloc[-1]) else 0.0
+            indicators['MACD_Hist'] = float(hist_values.iloc[-1]) if len(hist_values) > 0 and not pd.isna(hist_values.iloc[-1]) else 0.0
 
             # SMAs
-            sma_20 = talib.SMA(close, timeperiod=20)
-            sma_50 = talib.SMA(close, timeperiod=50)
-            indicators['SMA_20'] = float(sma_20[-1]) if len(sma_20) > 0 and not pd.isna(sma_20[-1]) else 0.0
-            indicators['SMA_50'] = float(sma_50[-1]) if len(sma_50) > 0 and not pd.isna(sma_50[-1]) else 0.0
+            sma_20_indicator = SMAIndicator(close=df['Close'], window=20)
+            sma_50_indicator = SMAIndicator(close=df['Close'], window=50)
+            sma_20_values = sma_20_indicator.sma_indicator()
+            sma_50_values = sma_50_indicator.sma_indicator()
+            
+            indicators['SMA_20'] = float(sma_20_values.iloc[-1]) if len(sma_20_values) > 0 and not pd.isna(sma_20_values.iloc[-1]) else 0.0
+            indicators['SMA_50'] = float(sma_50_values.iloc[-1]) if len(sma_50_values) > 0 and not pd.isna(sma_50_values.iloc[-1]) else 0.0
 
             # Bollinger Bands
-            upper, middle, lower = talib.BBANDS(close, timeperiod=20, nbdevup=2, nbdevdn=2)
-            indicators['BB_Upper'] = float(upper[-1]) if len(upper) > 0 and not pd.isna(upper[-1]) else 0.0
-            indicators['BB_Middle'] = float(middle[-1]) if len(middle) > 0 and not pd.isna(middle[-1]) else 0.0
-            indicators['BB_Lower'] = float(lower[-1]) if len(lower) > 0 and not pd.isna(lower[-1]) else 0.0
+            bb_indicator = BollingerBands(close=df['Close'], window=20, window_dev=2)
+            upper_values = bb_indicator.bollinger_hband()
+            middle_values = bb_indicator.bollinger_mavg()
+            lower_values = bb_indicator.bollinger_lband()
+            
+            indicators['BB_Upper'] = float(upper_values.iloc[-1]) if len(upper_values) > 0 and not pd.isna(upper_values.iloc[-1]) else 0.0
+            indicators['BB_Middle'] = float(middle_values.iloc[-1]) if len(middle_values) > 0 and not pd.isna(middle_values.iloc[-1]) else 0.0
+            indicators['BB_Lower'] = float(lower_values.iloc[-1]) if len(lower_values) > 0 and not pd.isna(lower_values.iloc[-1]) else 0.0
 
             # ATR (Average True Range)
-            atr = talib.ATR(high, low, close, timeperiod=14)
-            indicators['ATR'] = float(atr[-1]) if len(atr) > 0 and not pd.isna(atr[-1]) else 0.0
+            atr_indicator = AverageTrueRange(high=df['High'], low=df['Low'], close=df['Close'], window=14)
+            atr_values = atr_indicator.average_true_range()
+            indicators['ATR'] = float(atr_values.iloc[-1]) if len(atr_values) > 0 and not pd.isna(atr_values.iloc[-1]) else 0.0
 
             # Volume indicators
-            indicators['Volume'] = float(volume[-1]) if len(volume) > 0 else 0.0
+            indicators['Volume'] = float(df['Volume'].iloc[-1]) if len(df['Volume']) > 0 else 0.0
 
             # Volume SMA
-            if len(volume) >= 20:
-                vol_sma = talib.SMA(volume, timeperiod=20)
-                indicators['Volume_SMA'] = float(vol_sma[-1]) if not pd.isna(vol_sma[-1]) else 0.0
+            if len(df) >= 20:
+                volume_sma = df['Volume'].rolling(window=20).mean()
+                indicators['Volume_SMA'] = float(volume_sma.iloc[-1]) if not pd.isna(volume_sma.iloc[-1]) else 0.0
             else:
                 indicators['Volume_SMA'] = 0.0
 
@@ -238,7 +345,7 @@ class CandlestickAnalyzer:
     def analyze(
         self,
         symbol: str,
-        interval: str = "1m",
+        interval: str = "5m",
         period: str = "1d",
         **indicator_flags
     ) -> Dict:
@@ -247,8 +354,8 @@ class CandlestickAnalyzer:
 
         Args:
             symbol: Stock ticker symbol
-            interval: Data interval
-            period: Data period
+            interval: Data interval (1m, 5m, 15m, 30m, 60m, 1d)
+            period: Data period (not used with Alpha Vantage)
             **indicator_flags: Boolean flags for enabling indicators
 
         Returns:

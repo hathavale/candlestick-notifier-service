@@ -4,41 +4,30 @@ A comprehensive service that detects candlestick patterns and technical indicato
 
 ## Features
 
-- **Real-time Candlestick Pattern Detection**: Identifies 10+ candlestick patterns using TA-Lib
-- **Technical Indicators**: RSI, MACD, SMA, Bollinger Bands, and more
+- **Real-time Candlestick Pattern Detection**: Identifies candlestick patterns (Engulfing, Hammer, Doji, etc.)
+- **Technical Indicators**: RSI, MACD, SMA, Bollinger Bands, ATR, and more
+- **Market Data**: Powered by Alpha Vantage API for reliable stock data
 - **Telegram Notifications**: Automated alerts sent to Telegram channels
-- **Scheduled Notifications**: Configure periodic checks (every 1, 5, 15, 60 minutes)
+- **Scheduled Notifications**: Configure periodic checks (every 1, 5, 15, 30, 60 minutes or daily)
 - **Web UI**: Easy-to-use interface for creating and managing notifications
 - **REST API**: Full API for programmatic access
+- **PostgreSQL Database**: Cloud-hosted on Neon for reliable storage
 
 ## Quick Start
 
 ### Prerequisites
 
-- Python 3.9+
-- TA-Lib installed (see installation guide below)
+- Python 3.11+
+- Alpha Vantage API Key (free at https://www.alphavantage.co/support/#api-key)
 - Telegram Bot Token
+- PostgreSQL database (Neon recommended)
 
 ### Installation
 
-1. **Install TA-Lib** (required for pattern detection):
-
-   **Ubuntu/Debian:**
+1. **Set up Python virtual environment:**
    ```bash
-   sudo apt-get update
-   sudo apt-get install -y build-essential wget
-   wget http://prdownloads.sourceforge.net/ta-lib/ta-lib-0.4.0-src.tar.gz
-   tar -xzf ta-lib-0.4.0-src.tar.gz
-   cd ta-lib/
-   ./configure --prefix=/usr
-   make
-   sudo make install
-   cd ..
-   ```
-
-   **macOS:**
-   ```bash
-   brew install ta-lib
+   python3 -m venv venv
+   source venv/bin/activate  # On macOS/Linux
    ```
 
 2. **Install Python dependencies:**
@@ -46,7 +35,12 @@ A comprehensive service that detects candlestick patterns and technical indicato
    pip install -r requirements.txt
    ```
 
-3. **Configure environment:**
+3. **Get Alpha Vantage API Key:**
+   - Visit https://www.alphavantage.co/support/#api-key
+   - Get your free API key (no credit card required)
+   - Free tier: 25 requests/day, 5 requests/minute
+
+4. **Configure environment:**
    ```bash
    cp .env.example .env
    # Edit .env with your Telegram bot token and chat ID
